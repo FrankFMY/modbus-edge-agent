@@ -4,6 +4,31 @@ A read-only Modbus RTU edge agent with semantic register decoding, durable local
 
 I built this agent for industrial telemetry pilots where field devices must remain local, control authority must stay outside the cloud path, and dry-run evidence must never be confused with observed hardware data.
 
+[Run a local example](#try-it-without-hardware) · [Field acceptance](docs/FIELD_ACCEPTANCE.md)
+
+![After connecting, the agent polls RTU devices and buffers messages that fail to publish.](assets/telemetry.png)
+
+## Try it without hardware
+
+Run this from a checkout with the supported Python version. It reads no serial device and opens no MQTT connection:
+
+```sh
+PYTHONPATH=src python3 -m modbus_edge_agent --config examples/config.example.json --dry-run --no-mqtt --once
+```
+
+Look for `meta.synthetic` in the output. This shows the shape of the message, not a reading from equipment.
+Use both options together: `--dry-run` substitutes generated readings; only `--no-mqtt` keeps the broker and its retry queue out of the run. Use a fresh checkout for this example, never a working directory containing a live queue from an earlier release.
+
+The agent calls the MQTT client’s `connect()` before polling. A synchronous error
+(such as a refused TCP connection) stops startup; a returned call does not confirm
+broker acceptance. The buffer only protects samples actually collected when publishing
+returns a failure. It cannot cover a period when the agent was not running.
+
+The systemd example writes to `/var/lib/modbus-edge-agent/edge-buffer`. On upgrades,
+the installer preserves existing configuration by default. Check your `buffer_dir`
+before restarting: it must be writable by the service within `ReadWritePaths`.
+If the path is changing, stop the service and preserve any pending queue before migrating it.
+
 ## Safety boundary
 
 - Modbus reads only; no write coils/registers or remote-control path.

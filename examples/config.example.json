@@ -5,7 +5,7 @@
     "tenant_slug": "example-tenant",
     "site_slug": "test-bench",
     "default_poll_interval_seconds": 10,
-    "buffer_dir": "./edge-buffer",
+    "buffer_dir": "/var/lib/modbus-edge-agent/edge-buffer",
     "synthetic_source": true
   },
   "mqtt": {

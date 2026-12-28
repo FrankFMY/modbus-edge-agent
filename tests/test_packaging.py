@@ -36,6 +36,23 @@ class PackagingContractTest(unittest.TestCase):
         self.assertNotIn("--dry-run", service)
         self.assertNotIn("--no-mqtt", service)
 
+    def test_example_mqtt_buffer_is_in_the_service_writable_directory(self):
+        example = json.loads((ROOT / "examples" / "config.example.json").read_text(encoding="utf-8"))
+        service = (ROOT / "packaging" / "modbus-edge-agent.service").read_text(encoding="utf-8")
+        writable = next(line.split("=", 1)[1] for line in service.splitlines() if line.startswith("ReadWritePaths="))
+        buffer_dir = Path(example["gateway"]["buffer_dir"])
+        self.assertTrue(buffer_dir.is_absolute())
+        self.assertTrue(buffer_dir.is_relative_to(Path(writable)))
+        self.assertNotIn("..", buffer_dir.parts)
+
+    def test_installer_grants_read_only_runtime_access_before_validation(self):
+        script = (ROOT / "packaging" / "install.sh").read_text(encoding="utf-8")
+        install = script.index("/bin/pip install")
+        group = script.index("chgrp -hR modbus-edge /opt/modbus-edge-agent/venv")
+        access = script.index("chmod -R g+rX,g-w,o-rwx /opt/modbus-edge-agent/venv")
+        validate = script.index("runuser -u modbus-edge")
+        self.assertTrue(install < group < access < validate)
+
     def test_installer_preserves_config_validates_as_service_user_and_does_not_auto_enable(self):
         installer = (ROOT / "packaging" / "install.sh").read_text(encoding="utf-8")
         self.assertIn("PRESERVE_CONFIG=1", installer)

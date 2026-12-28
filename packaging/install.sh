@@ -3,8 +3,8 @@ set -Eeuo pipefail
 umask 027
 
 PRESERVE_CONFIG=1
-CONFIG_SOURCE="examples/config.example.json"
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+CONFIG_SOURCE="$ROOT_DIR/examples/config.example.json"
 
 for argument in "$@"; do
   case "$argument" in
@@ -37,8 +37,16 @@ if ! dpkg-query -W -f='${Status}' python3-venv 2>/dev/null | grep -q 'ok install
   env DEBIAN_FRONTEND=noninteractive apt-get install -y python3-venv
 fi
 
+if [[ -L /opt/modbus-edge-agent/venv ]]; then
+  echo "Expected a local virtual environment directory." >&2
+  exit 1
+fi
 python3 -m venv /opt/modbus-edge-agent/venv
 /opt/modbus-edge-agent/venv/bin/pip install --disable-pip-version-check --upgrade "$ROOT_DIR"
+# With umask 027, root:root would keep the service account out. Do not follow
+# the virtual environment's symlinks to the system Python installation.
+chgrp -hR modbus-edge /opt/modbus-edge-agent/venv
+chmod -R g+rX,g-w,o-rwx /opt/modbus-edge-agent/venv
 install -o root -g root -m 0644 "$ROOT_DIR/packaging/modbus-edge-agent.service" /etc/systemd/system/modbus-edge-agent.service
 
 if [[ ! -f /etc/modbus-edge-agent/config.json || "$PRESERVE_CONFIG" -eq 0 ]]; then

@@ -525,7 +525,8 @@ def payload_is_synthetic(config: AgentConfig, *, dry_run: bool) -> bool:
 def run_agent(config: AgentConfig, *, once: bool, dry_run: bool, no_mqtt: bool) -> None:
     poller = ModbusPoller(config, dry_run=dry_run)
     publisher = Publisher(config, no_mqtt=no_mqtt)
-    buffer = JsonlBuffer(config.buffer_dir / "mqtt-buffer.jsonl")
+    # A stdout preview must not acknowledge or otherwise touch queued MQTT data.
+    buffer = None if no_mqtt else JsonlBuffer(config.buffer_dir / "mqtt-buffer.jsonl")
     running = True
 
     def stop(_signum: int, _frame: Any) -> None:
@@ -541,7 +542,7 @@ def run_agent(config: AgentConfig, *, once: bool, dry_run: bool, no_mqtt: bool) 
 
     try:
         while running:
-            replayed = buffer.replay(publisher)
+            replayed = buffer.replay(publisher) if buffer is not None else 0
             if replayed:
                 LOGGER.info("replayed %s buffered MQTT payloads", replayed)
 
@@ -562,8 +563,8 @@ def run_agent(config: AgentConfig, *, once: bool, dry_run: bool, no_mqtt: bool) 
                     )
                     topic = topic_for(config, device)
                     if publisher.publish(topic, payload):
-                        LOGGER.info("published %s params=%s", device.device_id, len(params))
-                    else:
+                        LOGGER.info("%s %s params=%s", "printed" if no_mqtt else "published", device.device_id, len(params))
+                    elif buffer is not None:
                         LOGGER.warning("buffering payload for %s", device.device_id)
                         buffer.append(topic, payload)
                 except PollError as exc:
@@ -651,7 +652,7 @@ def main() -> int:
     parser.add_argument("--config", required=True, help="Path to agent config JSON")
     parser.add_argument("--once", action="store_true", help="Run one polling cycle and exit")
     parser.add_argument("--dry-run", action="store_true", help="Use deterministic fake Modbus values")
-    parser.add_argument("--no-mqtt", action="store_true", help="Print payloads instead of publishing MQTT")
+    parser.add_argument("--no-mqtt", action="store_true", help="Print current payloads without opening the MQTT connection or its retry buffer")
     parser.add_argument("--validate-config", action="store_true", help="Validate config and exit")
     parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     args = parser.parse_args()

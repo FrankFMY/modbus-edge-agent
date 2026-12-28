@@ -1,7 +1,11 @@
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from modbus_edge_agent import agent
 
@@ -190,6 +194,47 @@ class SecretCustodyTest(unittest.TestCase):
             persisted = (Path(directory) / "mqtt-buffer.jsonl").read_text(encoding="utf-8")
             self.assertNotIn("device_super_secret", persisted)
             self.assertEqual(json.loads(persisted)["payload"]["device_id"], "pump-1")
+
+
+class PrintOnlyTest(unittest.TestCase):
+    def run_preview(self, root):
+        example = Path(__file__).resolve().parents[1] / "examples" / "config.example.json"
+        config = replace(agent.load_config(example), buffer_dir=root)
+        output = io.StringIO()
+        with patch.object(agent.signal, "signal"), redirect_stdout(output):
+            agent.run_agent(config, once=True, dry_run=True, no_mqtt=True)
+        return [json.loads(line) for line in output.getvalue().splitlines()]
+
+    def test_preview_never_prints_or_consumes_pending_mqtt_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            queue = root / "mqtt-buffer.jsonl"
+            pending = b'{"topic":"pending","payload":{"sample":17}}\n'
+            queue.write_bytes(pending)
+            messages = self.run_preview(root)
+            self.assertEqual(queue.read_bytes(), pending)
+            self.assertEqual(len(messages), 1)
+            self.assertTrue(messages[0]["payload"]["meta"]["synthetic"])
+            self.assertNotEqual(messages[0]["topic"], "pending")
+
+    def test_preview_does_not_create_a_buffer_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "absent"
+            self.assertTrue(self.run_preview(root))
+            self.assertFalse(root.exists())
+
+    def test_mqtt_still_replays_pending_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            example = Path(__file__).resolve().parents[1] / "examples" / "config.example.json"
+            config = replace(agent.load_config(example), buffer_dir=root)
+            queue = root / "mqtt-buffer.jsonl"
+            agent.JsonlBuffer(queue).append("pending", {"sample": 17})
+            with patch.object(agent.signal, "signal"), patch.object(agent, "Publisher") as publisher:
+                publisher.return_value.publish.return_value = True
+                agent.run_agent(config, once=True, dry_run=True, no_mqtt=False)
+                self.assertEqual(publisher.return_value.publish.call_args_list[0].args, ("pending", {"sample": 17}))
+            self.assertEqual(queue.read_bytes(), b"")
 
 
 if __name__ == "__main__":
